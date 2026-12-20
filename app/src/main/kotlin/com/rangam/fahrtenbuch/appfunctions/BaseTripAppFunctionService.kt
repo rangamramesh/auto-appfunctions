@@ -58,14 +58,14 @@ abstract class BaseTripAppFunctionService : AppFunctionService() {
         distanceKm: Double,
         destination: String,
         tripType: String,
-        purpose: String = "",
-        businessPartner: String = "",
+        purpose: String? = null,
+        businessPartner: String? = null,
         date: String? = null,
     ): LoggedTrip =
         call("logTrip", "distanceKm=$distanceKm destination=\"$destination\" tripType=$tripType date=$date") {
             val type = Ledger.parseType(tripType)
             val day = Ledger.parseTripDate(date, repository.today())
-            val trip = repository.logTrip(day, destination, purpose, businessPartner, type, distanceKm, TripSource.AGENT)
+            val trip = repository.logTrip(day, destination, purpose.orEmpty(), businessPartner.orEmpty(), type, distanceKm, TripSource.AGENT)
             trip.toLoggedTrip(
                 "Logged ${Reports.formatKm(trip.content.distanceKm)} km to ${trip.content.destination} " +
                     "(${type.name.lowercase()}) on ${trip.content.date}.",
@@ -100,13 +100,13 @@ abstract class BaseTripAppFunctionService : AppFunctionService() {
     suspend fun classifyTrip(
         tripId: Long,
         tripType: String,
-        purpose: String = "",
-        businessPartner: String = "",
+        purpose: String? = null,
+        businessPartner: String? = null,
         destination: String? = null,
     ): LoggedTrip =
         call("classifyTrip", "tripId=$tripId tripType=$tripType") {
             val type = Ledger.parseType(tripType)
-            val trip = repository.classify(tripId, type, purpose, businessPartner, destination, byAgent = true)
+            val trip = repository.classify(tripId, type, purpose.orEmpty(), businessPartner.orEmpty(), destination, byAgent = true)
             trip.toLoggedTrip("Trip $tripId to ${trip.content.destination} is now logged as ${type.name.lowercase()}.")
         }
 

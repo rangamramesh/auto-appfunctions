@@ -8,7 +8,7 @@ deletions are visible, as the tax office requires.
 
 ![Agent call demo](docs/screenshot-agent-call.jpg)
 
-▶ [Watch the 30-second v1 demo](docs/demo.mp4)
+▶ [Watch the 30-second ad](docs/ad.mp4) · [v1 demo with adb](docs/demo.mp4)
 
 > No AI model runs inside the app. The app declares functions; the agent decides when to call
 > them. For testing you play the agent with `adb`.
@@ -129,16 +129,32 @@ Watch every call: `adb logcat -s FahrtenbuchAF FahrtenbuchLog TripDetection Trip
 
 ## Test automatic detection
 
-On an emulator, the Extended Controls (**⋯ → Location**) can play a GPX route. Activity
-Recognition doesn't fire on most emulators, so start a recording by hand:
+Activity Recognition doesn't fire on most emulators, and the recorder service isn't exported,
+so adb can't start it. In a debug build:
 
-```bash
-adb shell am start-foreground-service -n com.rangam.fahrtenbuch/.detection.TripRecorderService
-# play a route in Extended Controls → Location, then stop from the notification
-```
+1. **Settings → Record drives automatically**, and allow location.
+2. **Settings → Start recording now (debug build)**.
+3. Play a GPX route in the emulator's Extended Controls (**⋯ → Location**).
+4. Stop from the notification. The drive appears under **Needs a purpose**.
 
 On a real phone, turn on **Settings → Record drives automatically**, allow location "all the
 time", and drive.
+
+## Export the logbook
+
+- **In the app:** **Month → Export CSV for the tax office** opens the share sheet (email, Drive,
+  …). The file is `fahrtenbuch-YYYY-MM.csv`: German column names, `;` separators, one row per
+  trip with odometer readings, purpose, business partner, type, status and number of
+  revisions, and an integrity line with the logbook checksum at the end.
+- **By an agent:** `exportLogbook` writes the same file to the app's private storage and
+  returns its name and the integrity result. In a debug build, copy it off the device with:
+
+  ```bash
+  adb shell run-as com.rangam.fahrtenbuch cat files/exports/fahrtenbuch-2026-12.csv > fahrtenbuch-2026-12.csv
+  ```
+
+The CSV is a copy for payroll, the tax advisor or the tax office; it can be edited once it
+leaves the app. The tamper-proof record is the hash-chained database inside the app.
 
 ## Test Android Auto
 
@@ -162,5 +178,7 @@ Auto part as a separate build.
   Germany. Have a tax advisor review it before relying on it.
 - **Gemini** only calls apps in Google's AppFunctions programs; until then, test with adb.
 - **v1 data** (the demo JSON file) is not migrated.
+- **Export:** one month at a time, CSV only. A year export and a signed PDF are still to do,
+  and the agent's export isn't shared outside the app yet.
 
 See [PRIVACY.md](PRIVACY.md) for what the app stores and shares.

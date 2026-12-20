@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.rangam.fahrtenbuch.detection.TripDetection
+import com.rangam.fahrtenbuch.detection.TripRecorderService
 import com.rangam.fahrtenbuch.ui.theme.AppColors
 import java.text.NumberFormat
 import java.util.Locale
@@ -177,6 +178,12 @@ fun SettingsScreen(
             OutlinedButton(onClick = { vm.verify() }) { Text("Check integrity") }
             if (vm.isDebugBuild) {
                 OutlinedButton(onClick = { vm.loadDemoTrips() }) { Text("Add demo trips (debug build)") }
+                // Emulators rarely send activity transitions, so this starts a recording by hand.
+                // The service is not exported, so adb can't start it; it needs location access.
+                OutlinedButton(
+                    enabled = hasPermission(context, Manifest.permission.ACCESS_FINE_LOCATION),
+                    onClick = { ContextCompat.startForegroundService(context, TripRecorderService.startIntent(context)) },
+                ) { Text("Start recording now (debug build)") }
             }
         }
     }

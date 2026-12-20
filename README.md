@@ -5,6 +5,10 @@ Instead of typing every trip, you say *"Log 42 km to the client in Potsdam"* and
 such as Gemini calls the app's `logTrip` function. At the end of the month the agent can export a
 CSV in the format the tax office expects.
 
+![Agent call demo](docs/screenshot-agent-call.jpg)
+
+▶ [Watch the 30-second demo](docs/demo.mp4) (animated walkthrough of the real adb commands and logs)
+
 > No AI model runs inside the app. The app only **declares** functions; the agent turns your
 > sentence into a function call. For testing you play the agent yourself with `adb`.
 

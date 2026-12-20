@@ -8,29 +8,27 @@ import androidx.lifecycle.viewModelScope
 import com.rangam.fahrtenbuch.BuildConfig
 import com.rangam.fahrtenbuch.core.IntegrityReport
 import com.rangam.fahrtenbuch.core.LogbookException
-import com.rangam.fahrtenbuch.core.Reports
+import com.rangam.fahrtenbuch.core.Period
 import com.rangam.fahrtenbuch.core.Trip
 import com.rangam.fahrtenbuch.core.TripContent
 import com.rangam.fahrtenbuch.core.TripRevision
 import com.rangam.fahrtenbuch.core.TripSource
 import com.rangam.fahrtenbuch.core.TripType
+import com.rangam.fahrtenbuch.data.ExportFormat
+import com.rangam.fahrtenbuch.data.LogbookExporter
 import com.rangam.fahrtenbuch.data.LogbookRepository
 import com.rangam.fahrtenbuch.data.OdometerStore
 import com.rangam.fahrtenbuch.data.Settings
 import com.rangam.fahrtenbuch.detection.TripDetection
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
-import kotlinx.coroutines.Dispatchers
+import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.io.File
-import java.time.ZoneId
-import javax.inject.Inject
 
 @HiltViewModel
 class LogbookViewModel
@@ -38,6 +36,7 @@ class LogbookViewModel
     constructor(
         @ApplicationContext private val context: Context,
         private val repository: LogbookRepository,
+        private val exporter: LogbookExporter,
         val settings: Settings,
         odometer: OdometerStore,
     ) : ViewModel() {
@@ -111,20 +110,17 @@ class LogbookViewModel
             }
         }
 
-        /** Writes the month's CSV and returns a share intent for it. */
-        suspend fun exportIntent(): Intent {
-            val month = repository.thisMonth()
-            val report = repository.verify()
-            val csv = Reports.toCsv(repository.currentTrips(), month, report, ZoneId.systemDefault())
-            val file =
-                withContext(Dispatchers.IO) {
-                    File(context.filesDir, "exports").apply { mkdirs() }.resolve("fahrtenbuch-$month.csv").also { it.writeText(csv) }
-                }
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+        /** Writes the export and returns a share intent for it. */
+        suspend fun exportIntent(
+            period: Period,
+            format: ExportFormat,
+        ): Intent {
+            val result = exporter.export(period, format, copyToDownloads = false)
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", result.file)
             return Intent(Intent.ACTION_SEND)
-                .setType("text/csv")
+                .setType(format.mimeType)
                 .putExtra(Intent.EXTRA_STREAM, uri)
-                .putExtra(Intent.EXTRA_SUBJECT, "Fahrtenbuch $month")
+                .putExtra(Intent.EXTRA_SUBJECT, "Fahrtenbuch ${period.label}")
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
 

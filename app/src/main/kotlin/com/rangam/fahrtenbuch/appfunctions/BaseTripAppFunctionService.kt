@@ -12,13 +12,10 @@ import com.rangam.fahrtenbuch.core.LogbookException
 import com.rangam.fahrtenbuch.core.Reports
 import com.rangam.fahrtenbuch.core.TripNotFoundException
 import com.rangam.fahrtenbuch.core.TripSource
+import com.rangam.fahrtenbuch.data.ExportFormat
+import com.rangam.fahrtenbuch.data.LogbookExporter
 import com.rangam.fahrtenbuch.data.LogbookRepository
 import dagger.hilt.android.AndroidEntryPoint
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import java.io.File
-import java.time.YearMonth
-import java.time.ZoneId
 import javax.inject.Inject
 
 /**
@@ -38,6 +35,8 @@ import javax.inject.Inject
 )
 abstract class BaseTripAppFunctionService : AppFunctionService() {
     @Inject lateinit var repository: LogbookRepository
+
+    @Inject lateinit var exporter: LogbookExporter
 
     /**
      * Logs a car trip in the user's vehicle logbook (Fahrtenbuch).
@@ -126,32 +125,42 @@ abstract class BaseTripAppFunctionService : AppFunctionService() {
         }
 
     /**
-     * Exports one month of the logbook as a CSV file for the tax office (Finanzamt) or an
-     * accountant, with a checksum that proves no entry was changed. Use this when the user asks
-     * for their logbook. Tell the user if drives are still pending: they are listed as incomplete.
+     * Exports the logbook for a month or a whole year and saves the file in the phone's
+     * Downloads/Fahrtenbuch folder. Use CSV for payroll or a spreadsheet, PDF to hand to the tax
+     * office (Finanzamt) or a tax advisor. Each file ends with the totals and a checksum that
+     * proves no entry was changed. Tell the user where the file is, and mention drives that
+     * still need a purpose: they are marked as incomplete.
      *
-     * @param month The month as YYYY-MM, for example "2026-12". Leave empty for the current month.
-     * @return The file name, number of trips, integrity status and the CSV content.
-     * @throws AppFunctionInvalidArgumentException If month isn't in the YYYY-MM format.
+     * @param period A month as YYYY-MM, for example "2026-12", or a year as YYYY, for example "2026". Leave empty for the current month.
+     * @param format CSV or PDF. Leave empty for PDF.
+     * @return Where the file was saved, the totals and the integrity status.
+     * @throws AppFunctionInvalidArgumentException If period or format isn't valid.
      */
     @AppFunctionDeclaration(isDescribedByKDoc = true)
-    suspend fun exportLogbook(month: String? = null): LogbookExport =
-        call("exportLogbook", "month=$month") {
-            val ym = Reports.parseMonth(month, repository.thisMonth())
-            val trips = repository.currentTrips()
-            val integrity = repository.verify()
-            val csv = Reports.toCsv(trips, ym, integrity, ZoneId.systemDefault())
-            val fileName = "fahrtenbuch-$ym.csv"
-            withContext(Dispatchers.IO) {
-                File(filesDir, "exports").apply { mkdirs() }.resolve(fileName).writeText(csv)
-            }
+    suspend fun exportLogbook(
+        period: String? = null,
+        format: String? = null,
+    ): LogbookExport =
+        call("exportLogbook", "period=$period format=$format") {
+            val p = Reports.parsePeriod(period, repository.thisMonth())
+            val f =
+                when (format?.trim()?.uppercase()) {
+                    null, "", "PDF" -> ExportFormat.PDF
+                    "CSV" -> ExportFormat.CSV
+                    else -> throw LogbookException("format must be CSV or PDF, got '$format'.")
+                }
+            val result = exporter.export(p, f, copyToDownloads = true)
+            val totals = Reports.periodTotals(repository.currentTrips(), p)
             LogbookExport(
-                month = ym.toString(),
-                fileName = fileName,
-                tripCount = trips.count { YearMonth.from(it.content.date) == ym },
-                integrityOk = integrity.isIntact,
-                checksum = integrity.headHash,
-                csv = csv,
+                period = p.label,
+                format = f.name,
+                fileName = result.fileName,
+                savedTo = result.downloadsPath.orEmpty(),
+                tripCount = result.tripCount,
+                pendingCount = totals.pendingCount,
+                totals = Reports.totalsLine(totals),
+                integrityOk = result.integrity.isIntact,
+                checksum = result.integrity.headHash,
             )
         }
 

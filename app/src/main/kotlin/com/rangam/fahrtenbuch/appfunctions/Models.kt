@@ -77,21 +77,27 @@ data class MonthSummary(
     val businessSharePercent: Int,
 )
 
-/** A month of the logbook exported as CSV for the tax office or an accountant. */
+/** A month or year of the logbook exported for payroll, an accountant or the tax office. */
 @AppFunctionSerializable(isDescribedByKDoc = true)
 data class LogbookExport(
-    /** The month that was exported, formatted YYYY-MM. */
-    val month: String,
-    /** Name of the CSV file saved in the app. */
+    /** The period that was exported: YYYY-MM for a month, YYYY for a year. */
+    val period: String,
+    /** CSV or PDF. */
+    val format: String,
+    /** Name of the exported file. */
     val fileName: String,
+    /** Where the user can find the file on the phone, for example "Download/Fahrtenbuch/fahrtenbuch-2026.pdf". Empty if it couldn't be saved there. */
+    val savedTo: String,
     /** Number of trips in the file, including cancelled ones, which are marked. */
     val tripCount: Int,
+    /** Drives in the period that still need a purpose; they are marked as incomplete in the file. */
+    val pendingCount: Int,
+    /** The kilometre totals as one German sentence, as printed in the file. */
+    val totals: String,
     /** Whether the logbook's hash chain was intact when exporting. */
     val integrityOk: Boolean,
     /** The checksum printed at the end of the file. */
     val checksum: String,
-    /** The CSV content, separated by semicolons, with German column names. */
-    val csv: String,
 )
 
 /** Result of checking that no logbook entry was changed or deleted. */

@@ -22,6 +22,8 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -29,6 +31,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,7 +43,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.rangam.fahrtenbuch.core.Period
 import com.rangam.fahrtenbuch.core.Reports
+import com.rangam.fahrtenbuch.data.ExportFormat
 import com.rangam.fahrtenbuch.ui.theme.AppColors
 import kotlinx.coroutines.launch
 import java.time.YearMonth
@@ -57,6 +64,7 @@ fun MonthScreen(
     val totals = Reports.totals(trips, month)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var wholeYear by remember { mutableStateOf(false) }
 
     Column(
         modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).verticalScroll(rememberScrollState()).padding(16.dp),
@@ -99,14 +107,26 @@ fun MonthScreen(
             }
         }
 
-        Button(onClick = {
-            scope.launch { context.startActivity(Intent.createChooser(vm.exportIntent(), "Share logbook")) }
-        }) {
-            Icon(Icons.Filled.Share, contentDescription = null)
-            Text("  Export CSV for the tax office")
+        Text("Export", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = !wholeYear, onClick = { wholeYear = false }, label = { Text("This month") })
+            FilterChip(selected = wholeYear, onClick = { wholeYear = true }, label = { Text("Year ${month.year}") })
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            fun share(format: ExportFormat) =
+                scope.launch {
+                    val period = if (wholeYear) Period.year(month.year) else Period.month(month)
+                    context.startActivity(Intent.createChooser(vm.exportIntent(period, format), "Share logbook"))
+                }
+            Button(onClick = { share(ExportFormat.PDF) }) {
+                Icon(Icons.Filled.Share, contentDescription = null)
+                Text("  PDF for the tax office")
+            }
+            OutlinedButton(onClick = { share(ExportFormat.CSV) }) { Text("CSV") }
         }
         Text(
-            "The file lists every trip of the month, including corrections and cancellations, and ends with the checksum above.",
+            "Use the PDF for the tax office or your tax advisor, and the CSV for payroll or a spreadsheet. " +
+                "Both list every trip, including corrections and cancellations, and end with the totals and the checksum above.",
             style = MaterialTheme.typography.bodySmall,
             color = AppColors.OnSurfaceVariant,
         )

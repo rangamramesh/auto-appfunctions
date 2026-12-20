@@ -22,8 +22,9 @@ class LedgerTest {
         partner: String = "Müller GmbH",
         destination: String = "Potsdam",
         odoStart: Int = 1000,
+        date: LocalDate = today,
     ) = TripContent(
-        date = today,
+        date = date,
         startTime = "09:00",
         endTime = "09:45",
         startAddress = "Berlin",
@@ -169,6 +170,26 @@ class LedgerTest {
         assertTrue(csv[0].contains("Geschäftspartner"))
         assertTrue(csv[1].startsWith("2026-12-20;09:00;09:45;1000;1042;Berechnet;42,0;Berlin;\"Potsdam; Am Kanal\";Client visit;Müller GmbH;Dienstlich;"))
         assertTrue(csv.last { it.isNotBlank() }.contains(report.headHash))
+    }
+
+    @Test
+    fun yearExportCoversAllMonthsWithTotals() {
+        val log = mutableListOf<TripRevision>()
+        log += Ledger.create(log, content(date = LocalDate.of(2026, 11, 3)), TripSource.MANUAL, t0)
+        log += Ledger.create(log, content(), TripSource.MANUAL, t0)
+        val trips = Ledger.currentTrips(log, t0)
+        val year = Reports.parsePeriod("2026", YearMonth.of(2026, 12))
+        assertEquals("2026", year.label)
+        val csv = Reports.toCsv(trips, year, HashChain.verify(log), ZoneId.of("Europe/Berlin")).lines()
+        assertEquals(2, csv.count { it.startsWith("2026-") })
+        assertTrue(csv.any { it.startsWith("# Summe: 84,0 km") })
+        assertEquals(1, Reports.rows(trips, Reports.parsePeriod("2026-11", YearMonth.of(2026, 12)), ZoneId.of("UTC")).size)
+        try {
+            Reports.parsePeriod("last year", YearMonth.of(2026, 12))
+            fail("expected LogbookException")
+        } catch (e: LogbookException) {
+            // expected
+        }
     }
 
     @Test

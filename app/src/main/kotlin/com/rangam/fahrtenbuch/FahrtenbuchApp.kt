@@ -1,12 +1,13 @@
 package com.rangam.fahrtenbuch
 
 import android.app.Application
-import com.rangam.fahrtenbuch.data.TripRepository
-import java.io.File
+import com.rangam.fahrtenbuch.detection.Notifications
+import dagger.hilt.android.HiltAndroidApp
 
-/** Holds the single [TripRepository] shared by the UI and the AppFunction service. */
+@HiltAndroidApp
 class FahrtenbuchApp : Application() {
-    val tripRepository: TripRepository by lazy {
-        TripRepository(File(filesDir, "logbook.json"))
+    override fun onCreate() {
+        super.onCreate()
+        Notifications.createChannels(this)
     }
 }

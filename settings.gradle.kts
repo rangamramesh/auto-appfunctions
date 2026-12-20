@@ -21,3 +21,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "FahrtenbuchVoice"
 include(":app")
+include(":core")

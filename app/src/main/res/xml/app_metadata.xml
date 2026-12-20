@@ -4,13 +4,14 @@
   (AppFunctions 1.0.0-beta01 renamed appfn:description to appfn:instructions.)
 -->
 <AppFunctionAppMetadata xmlns:appfn="http://schemas.android.com/apk/androidx.appfunctions"
-    appfn:instructions="Fahrtenbuch Voice keeps a German vehicle logbook (Fahrtenbuch) for tax purposes.
+    appfn:instructions="Fahrtenbuch Voice keeps a German vehicle logbook (Fahrtenbuch) for tax purposes. The logbook is append-only and tamper-evident.
 Operational patterns:
-  - Call 'logTrip' when the user says they drove somewhere, e.g. 'Log 42 km to the client in Potsdam'.
-  - Call 'getMonthSummary' when the user asks how much they drove or how much of it was business.
-  - Call 'exportLogbook' when the user wants the logbook for their tax office or accountant.
+  - Call 'logTrip' when the user says they drove somewhere, e.g. 'Log 42 km to Müller GmbH in Potsdam'.
+  - The app also records drives automatically. Call 'listPendingTrips' to find drives without a purpose, ask the user each one's question, then call 'classifyTrip'.
+  - Call 'getMonthSummary' for kilometre totals, 'exportLogbook' for the tax office, 'verifyLogbook' to check integrity.
 Constraints:
-  - distanceKm must be greater than 0 and at most 2000.
-  - tripType is one of BUSINESS, PRIVATE or COMMUTE. If the user doesn't say, ask; business trips need a purpose.
+  - tripType is BUSINESS, PRIVATE or COMMUTE. Never guess it: ask the user.
+  - BUSINESS trips need both a purpose and the business partner visited.
+  - Trips can only be added for the last 7 days. Corrections and cancellations are only possible in the app, by the user.
   - Months use the format YYYY-MM, for example 2026-12."
     appfn:displayDescription="@string/app_function_display_description" />

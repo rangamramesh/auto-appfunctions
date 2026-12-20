@@ -1,187 +1,166 @@
-# Fahrtenbuch Voice — an Android app that AI agents can operate
+# Fahrtenbuch Voice: a tamper-proof logbook that AI agents can fill in
 
-A German vehicle logbook (*Fahrtenbuch*) that exposes its features as **Android AppFunctions**.
-Instead of typing every trip, you say *"Log 42 km to the client in Potsdam"* and an AI agent
-such as Gemini calls the app's `logTrip` function. At the end of the month the agent can export a
-CSV in the format the tax office expects.
+A German vehicle logbook (*Fahrtenbuch*) for Android. Trips are recorded automatically when
+you drive, odometer readings come from the car through Android Auto, and an AI agent such as
+Gemini completes the entries through **Android AppFunctions**: *"That drive to Potsdam was a
+client visit at Müller GmbH."* The logbook is append-only and hash-chained, so changes and
+deletions are visible, as the tax office requires.
 
 ![Agent call demo](docs/screenshot-agent-call.jpg)
 
-▶ [Watch the 30-second demo](docs/demo.mp4) (animated walkthrough of the real adb commands and logs)
+▶ [Watch the 30-second v1 demo](docs/demo.mp4)
 
-> No AI model runs inside the app. The app only **declares** functions; the agent turns your
-> sentence into a function call. For testing you play the agent yourself with `adb`.
+> No AI model runs inside the app. The app declares functions; the agent decides when to call
+> them. For testing you play the agent with `adb`.
 
-## How it communicates
+## What's new in v2
+
+| Area | v1 (demo) | v2 |
+| --- | --- | --- |
+| Storage | Editable JSON file | Room database, **append-only**: SQLite triggers refuse every UPDATE and DELETE |
+| Integrity | None | Every row is SHA-256 **hash-chained** to the one before; `verifyLogbook` and the export show a checksum |
+| Corrections | Overwrite | New revision with a **reason**; the full history stays visible |
+| Locking | None | Entries lock **7 days** after logging; trips can only be added for the last 7 days |
+| Business trips | Purpose | Purpose **and business partner** required |
+| Capture | Typed or spoken | **Automatic trip detection**: vehicle transitions + GPS distance + optional car Bluetooth filter |
+| Odometer | Calculated | **Read from the car** through Android Auto when connected, otherwise calculated |
+| Agent functions | 3 | 6: `logTrip`, `listPendingTrips`, `classifyTrip`, `getMonthSummary`, `exportLogbook`, `verifyLogbook` |
+| Quality | — | `:core` module with JVM unit tests, Room instrumented tests, Hilt, GitHub Actions CI, release signing, R8, privacy policy |
+
+## How it works
 
 ```mermaid
 sequenceDiagram
-    actor User
-    participant Agent as AI agent (Gemini, or you via adb)
-    participant OS as Android AppFunctions
-    participant Svc as TripAppFunctionService (logTrip)
-    participant Logic as Logbook.validate()
-    participant Repo as TripRepository
-    participant UI as Open app screen
+    actor Driver
+    participant AR as Activity Recognition
+    participant Rec as TripRecorderService (GPS)
+    participant Auto as Android Auto (odometer)
+    participant Repo as LogbookRepository
+    participant DB as Room (append-only, hash chain)
+    participant Agent as AI agent (Gemini / adb)
 
-    User->>Agent: "Log 42 km to the client in Potsdam"
-    Agent->>OS: execute logTrip(distanceKm=42, destination, purpose, tripType)
-    OS->>Svc: binds the service and calls logTrip()
-    Svc->>Logic: check km, trip type, purpose, date
-    alt invalid input
-        Logic-->>Svc: InvalidTripException
-        Svc-->>Agent: AppFunctionInvalidArgumentException("Business trips need a purpose…")
-        Agent-->>User: asks for the missing detail
-    else valid
-        Svc->>Repo: addTrip(..., source = AGENT)
-        Repo->>Repo: save logbook.json
-        Repo-->>UI: StateFlow update → trip highlighted purple
-        Svc-->>Agent: LoggedTrip(id, odometer, confirmation)
-        Agent-->>User: "Logged 42,0 km to Potsdam (business)"
-    end
+    Driver->>AR: gets into the car
+    AR->>Rec: IN_VEHICLE enter → start foreground service
+    Auto-->>Repo: odometer reading (if connected)
+    Driver->>AR: gets out
+    AR->>Rec: IN_VEHICLE exit → stop
+    Rec->>Repo: recordDetectedTrip(distance, addresses, odometer)
+    Repo->>DB: append revision #n (prevHash = hash #n-1)
+    Rec-->>Driver: notification "Drive recorded: add the purpose"
+    Driver->>Agent: "That was a client visit at Müller GmbH"
+    Agent->>Repo: listPendingTrips → classifyTrip(id, BUSINESS, purpose, partner)
+    Repo->>DB: append CLASSIFIED revision
+    Agent-->>Driver: "Trip 12 to Potsdam is logged as business."
 ```
 
-Every step is logged to Logcat under the tag `FahrtenbuchAF` (see [Watch the logs](#watch-the-logs)).
-
-## The three AppFunctions
-
-| Function | What an agent uses it for | Returns |
-|---|---|---|
-| `logTrip(distanceKm, destination, purpose = "", tripType = "BUSINESS", date = null)` | "Log 42 km to Potsdam" | `LoggedTrip` with odometer readings and a confirmation sentence |
-| `getMonthSummary(month = null)` | "How much did I drive for work in December?" | `MonthSummary` with total, business, private and commute km |
-| `exportLogbook(month = null)` | "Export my logbook for the tax office" | `LogbookExport` with the file name and the CSV |
-
-The KDoc on each function in
-[`BaseTripAppFunctionService.kt`](app/src/main/kotlin/com/rangam/fahrtenbuch/appfunctions/BaseTripAppFunctionService.kt)
-is what the agent reads, so it's written for the agent. App-wide instructions for agents are in
-[`res/xml/app_metadata.xml`](app/src/main/res/xml/app_metadata.xml).
+Agents can add and complete trips and read reports. **Corrections and cancellations are only
+possible in the app, by the user, with a reason**: the logbook is a tax record.
 
 ## Project structure
 
 ```
-app/src/main/kotlin/com/rangam/fahrtenbuch/
-├── appfunctions/
-│   ├── BaseTripAppFunctionService.kt  # @AppFunctionDeclaration functions (KSP generates the service)
-│   └── Models.kt                      # @AppFunctionSerializable return types
-├── data/
-│   ├── Logbook.kt                     # pure rules: validation, totals, CSV (unit tested)
-│   ├── TripRepository.kt              # JSON file + StateFlow, shared by UI and service
-│   └── DemoData.kt                    # sample Berlin trips
-├── ui/                                # Jetpack Compose: Trips, Month, AppFunctions tabs
-└── FahrtenbuchApp.kt                  # holds the single repository
+core/   Plain-Kotlin rules, no Android APIs, fully unit tested
+  Ledger.kt          create / classify / correct / void → one new revision each
+  HashChain.kt       SHA-256 chain and verification
+  Reports.kt         month totals and the tax-office CSV
+  DistanceTracker.kt GPS distance with noise filtering
+app/
+  data/              Room entity + DAO (insert/read only), triggers, repository, settings
+  appfunctions/      the 6 AppFunctions and their return types
+  detection/         activity transitions, Bluetooth car filter, recorder service, notifications
+  auto/              Android Auto CarAppService reading the odometer
+  ui/                Compose: Trips, Month (integrity + export), Settings
 ```
 
-## Requirements
+## Build
 
-- Android Studio with **Android Gradle Plugin 9.1.0 or later** (this project uses 9.5.1) and **compileSdk 37**
-- An emulator or phone with **Android 16 (API 36) or later**. The app runs on older versions, but agents can only call AppFunctions on Android 16+.
-- AppFunctions library `androidx.appfunctions:appfunctions:1.0.0-rc01` with its KSP compiler
-
-Build versions follow Google's official sample, [android/appfunctions](https://github.com/android/appfunctions).
-
-## Build and install
+- Android Studio with **Android Gradle Plugin 9.1+** (this project uses 9.5.1) and **compileSdk 37**
+- Android 16 (API 36) or later for AppFunctions; the app itself runs from Android 8
 
 ```bash
+./gradlew :core:testDebugUnitTest          # logbook rules
 ./gradlew :app:installDebug
-./gradlew :app:testDebugUnitTest   # logbook rules
+./gradlew :app:connectedDebugAndroidTest   # append-only database, on an emulator
 ```
 
-Open the app once so it creates its logbook with demo trips.
+In a debug build, **Settings → Add demo trips** fills the logbook, including one drive that
+waits for a purpose.
 
-## Test it with adb (you play the agent)
+### Release
 
-**1. Check that Android registered the functions**
+Signing reads `FB_KEYSTORE_FILE`, `FB_KEYSTORE_PASSWORD`, `FB_KEY_ALIAS` and `FB_KEY_PASSWORD`
+from the environment or `~/.gradle/gradle.properties`, never from the repo.
+
+```bash
+./gradlew :app:bundleRelease
+```
+
+## Test the agent functions with adb
 
 ```bash
 adb shell cmd app_function list-app-functions --package com.rangam.fahrtenbuch
 ```
 
-You should see three functions whose IDs end in `#logTrip`, `#getMonthSummary` and `#exportLogbook`.
-Check the exact parameter names in this output before running the next commands.
-
-**2. Log a trip**, with the app open on screen:
+Check the exact parameter names in that output, then:
 
 ```bash
-adb shell "cmd app_function execute-app-function \
-  --package com.rangam.fahrtenbuch \
-  --function 'com.rangam.fahrtenbuch.appfunctions.TripAppFunctionService#logTrip' \
-  --parameters '{\"distanceKm\": 42.0, \"destination\": \"Potsdam, Am Kanal 12\", \"purpose\": \"Client visit\", \"tripType\": \"BUSINESS\"}'"
+F=com.rangam.fahrtenbuch.appfunctions.TripAppFunctionService
+
+# Log a business trip
+adb shell "cmd app_function execute-app-function --package com.rangam.fahrtenbuch \
+  --function '$F#logTrip' \
+  --parameters '{\"distanceKm\": 42.0, \"destination\": \"Potsdam, Am Kanal 12\", \"tripType\": \"BUSINESS\", \"purpose\": \"Client visit\", \"businessPartner\": \"Müller GmbH\"}'"
+
+# Drives recorded automatically that need a purpose
+adb shell "cmd app_function execute-app-function --package com.rangam.fahrtenbuch \
+  --function '$F#listPendingTrips' --parameters '{}'"
+
+# Complete one of them (use an id from the list)
+adb shell "cmd app_function execute-app-function --package com.rangam.fahrtenbuch \
+  --function '$F#classifyTrip' \
+  --parameters '{\"tripId\": 5, \"tripType\": \"BUSINESS\", \"purpose\": \"Flight to Munich\", \"businessPartner\": \"Siemens AG\"}'"
+
+# Integrity check and export
+adb shell "cmd app_function execute-app-function --package com.rangam.fahrtenbuch --function '$F#verifyLogbook' --parameters '{}'"
+adb shell "cmd app_function execute-app-function --package com.rangam.fahrtenbuch --function '$F#exportLogbook' --parameters '{\"month\": \"2026-12\"}'"
 ```
 
-The trip appears at the top of the list, highlighted purple with a "Logged by an AI agent" banner.
+Watch every call: `adb logcat -s FahrtenbuchAF FahrtenbuchLog TripDetection TripRecorder`
 
-**3. Ask for the month summary**
+## Test automatic detection
+
+On an emulator, the Extended Controls (**⋯ → Location**) can play a GPX route. Activity
+Recognition doesn't fire on most emulators, so start a recording by hand:
 
 ```bash
-adb shell "cmd app_function execute-app-function \
-  --package com.rangam.fahrtenbuch \
-  --function 'com.rangam.fahrtenbuch.appfunctions.TripAppFunctionService#getMonthSummary' \
-  --parameters '{}'"
+adb shell am start-foreground-service -n com.rangam.fahrtenbuch/.detection.TripRecorderService
+# play a route in Extended Controls → Location, then stop from the notification
 ```
 
-**4. Export the logbook**
+On a real phone, turn on **Settings → Record drives automatically**, allow location "all the
+time", and drive.
 
-```bash
-adb shell "cmd app_function execute-app-function \
-  --package com.rangam.fahrtenbuch \
-  --function 'com.rangam.fahrtenbuch.appfunctions.TripAppFunctionService#exportLogbook' \
-  --parameters '{\"month\": \"2026-12\"}'"
-```
+## Test Android Auto
 
-**5. Try a bad call** (a business trip with no purpose) to see the error an agent gets back:
+Use the [Desktop Head Unit](https://developer.android.com/training/cars/testing/dhu) with a
+debug build (the host validator allows all hosts in debug builds). Allow odometer access on the
+car screen. Real odometer values depend on the car.
 
-```bash
-adb shell "cmd app_function execute-app-function \
-  --package com.rangam.fahrtenbuch \
-  --function 'com.rangam.fahrtenbuch.appfunctions.TripAppFunctionService#logTrip' \
-  --parameters '{\"distanceKm\": 12.0, \"destination\": \"Spandau\", \"purpose\": \"\", \"tripType\": \"BUSINESS\"}'"
-```
+**Publishing note:** Google reviews Android Auto apps by category, and a trip logbook has no
+dedicated one. The manifest declares the IoT category so the app runs in the DHU; before
+publishing to Play, confirm with Google which category, if any, applies, or ship the Android
+Auto part as a separate build.
 
-`adb shell cmd app_function` on its own prints help for every option.
+## Known limits
 
-## Watch the logs
+- **Not yet compiled as a whole.** The `:core` module was compiled and its tests run; the app
+  module was written against the documented APIs (AppFunctions 1.0.0-rc01, Room 2.8, Car App
+  1.7, Hilt as in Google's sample) but not built. Expect small fixes on the first build; lint
+  doesn't fail the build until a baseline exists.
+- **Tax compliance.** The design follows the published requirements (prompt entries, no silent
+  changes, business partner, odometer readings), but no logbook app is officially certified in
+  Germany. Have a tax advisor review it before relying on it.
+- **Gemini** only calls apps in Google's AppFunctions programs; until then, test with adb.
+- **v1 data** (the demo JSON file) is not migrated.
 
-In a second terminal:
-
-```bash
-adb logcat -s FahrtenbuchAF
-```
-
-A successful call looks like this:
-
-```
-I FahrtenbuchAF: logTrip ← distanceKm=42.0 destination="Potsdam, Am Kanal 12" purpose="Client visit" tripType=BUSINESS date=null
-D FahrtenbuchAF: logTrip   validated: type=BUSINESS day=2026-12-20
-I FahrtenbuchAF: logTrip → saved id=7 odometer 48547→48589: Logged 42,0 km to Potsdam, Am Kanal 12 (business) on 2026-12-20.
-```
-
-A rejected call logs `logTrip ✗ invalid argument: …` with the message the agent receives.
-
-## Testing with real Gemini
-
-Gemini only calls AppFunctions of apps in Google's **Connected Apps Platform** developer preview.
-You register an Android MCP connected app in Google Connected Console, upload the app bundle to a
-testing track and add the same testers to both. Until then, adb is the way to test.
-
-## Recording the demo
-
-1. Run the emulator (Android 16+) next to a terminal. Open the app on the **Trips** tab.
-2. Start `adb logcat -s FahrtenbuchAF` in the terminal's second pane.
-3. Run the `logTrip` command. The trip appears at once and the log shows each step.
-4. Switch to the **Month** tab to show the business share and the CSV preview.
-5. Run `exportLogbook`.
-
-Use the **Reset demo data** button on the AppFunctions tab between takes.
-
-## Status
-
-Written against AppFunctions `1.0.0-rc01` and checked against Google's documentation and sample.
-The logbook rules compile and pass their checks; build the whole project in Android Studio before
-your first demo, as the AppFunctions API is still changing between releases.
-
-## Ideas for version 2
-
-- Run on **Android Automotive OS** and log trips automatically when the car shifts into Park
-  (via the `GEAR_SELECTION` vehicle property), once AppFunctions is available there.
-- Room database and a PDF export.
-- An in-app "simulate agent" screen using `AppFunctionManager.executeAppFunction`.
+See [PRIVACY.md](PRIVACY.md) for what the app stores and shares.

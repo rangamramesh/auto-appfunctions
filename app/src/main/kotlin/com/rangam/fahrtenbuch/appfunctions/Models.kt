@@ -1,21 +1,27 @@
 package com.rangam.fahrtenbuch.appfunctions
 
 import androidx.appfunctions.AppFunctionSerializable
-import com.rangam.fahrtenbuch.data.MonthTotals
-import com.rangam.fahrtenbuch.data.Trip
+import com.rangam.fahrtenbuch.core.IntegrityReport
+import com.rangam.fahrtenbuch.core.MonthTotals
+import com.rangam.fahrtenbuch.core.Reports
+import com.rangam.fahrtenbuch.core.Trip
 
 /** A trip in the logbook, as returned to an agent. */
 @AppFunctionSerializable(isDescribedByKDoc = true)
 data class LoggedTrip(
-    /** Unique id of the trip in the logbook. */
+    /** Id of the trip; pass it to classifyTrip. */
     val id: Long,
     /** Date of the trip, formatted YYYY-MM-DD. */
     val date: String,
+    /** Where the drive started, if known. */
+    val startAddress: String,
     /** Where the user drove to. */
     val destination: String,
     /** Why the user drove there. */
     val purpose: String,
-    /** BUSINESS, PRIVATE or COMMUTE. */
+    /** The business partner visited, for business trips. */
+    val businessPartner: String,
+    /** BUSINESS, PRIVATE or COMMUTE, or an empty string while the trip waits for classification. */
     val tripType: String,
     /** Distance driven in kilometres. */
     val distanceKm: Double,
@@ -23,8 +29,31 @@ data class LoggedTrip(
     val odometerStart: Int,
     /** Odometer reading at the end of the trip. */
     val odometerEnd: Int,
-    /** A short sentence the agent can read out to confirm the entry. */
+    /** NEEDS_CLASSIFICATION, OPEN, LOCKED or VOID. */
+    val status: String,
+    /** A short sentence the agent can read out to confirm what happened. */
     val confirmation: String,
+)
+
+/** A drive recorded automatically that still needs a type and purpose. */
+@AppFunctionSerializable(isDescribedByKDoc = true)
+data class PendingTrip(
+    /** Id of the trip; pass it to classifyTrip. */
+    val id: Long,
+    /** Date of the drive, formatted YYYY-MM-DD. */
+    val date: String,
+    /** Start time, formatted HH:mm. */
+    val startTime: String,
+    /** End time, formatted HH:mm. */
+    val endTime: String,
+    /** Where the drive started, as an address. */
+    val startAddress: String,
+    /** Where the drive ended, as an address. */
+    val destination: String,
+    /** Distance driven in kilometres. */
+    val distanceKm: Double,
+    /** A sentence the agent can use to ask the user about this drive. */
+    val question: String,
 )
 
 /** Kilometre totals for one month of the logbook. */
@@ -32,9 +61,11 @@ data class LoggedTrip(
 data class MonthSummary(
     /** The month, formatted YYYY-MM. */
     val month: String,
-    /** Number of trips logged in the month. */
+    /** Number of complete trips counted in the month. */
     val tripCount: Int,
-    /** All kilometres driven in the month. */
+    /** Drives that still need a type and purpose; they are not counted yet. */
+    val pendingCount: Int,
+    /** All kilometres of counted trips. */
     val totalKm: Double,
     /** Kilometres driven for business. */
     val businessKm: Double,
@@ -53,33 +84,67 @@ data class LogbookExport(
     val month: String,
     /** Name of the CSV file saved in the app. */
     val fileName: String,
-    /** Number of trips in the file. */
+    /** Number of trips in the file, including cancelled ones, which are marked. */
     val tripCount: Int,
+    /** Whether the logbook's hash chain was intact when exporting. */
+    val integrityOk: Boolean,
+    /** The checksum printed at the end of the file. */
+    val checksum: String,
     /** The CSV content, separated by semicolons, with German column names. */
     val csv: String,
 )
 
-internal fun Trip.toLoggedTrip(): LoggedTrip =
+/** Result of checking that no logbook entry was changed or deleted. */
+@AppFunctionSerializable(isDescribedByKDoc = true)
+data class IntegrityResult(
+    /** True when every entry is unchanged and in order. */
+    val intact: Boolean,
+    /** Number of stored entries checked. */
+    val entriesChecked: Int,
+    /** A sentence describing the result. */
+    val message: String,
+)
+
+internal fun Trip.toLoggedTrip(confirmation: String): LoggedTrip =
     LoggedTrip(
-        id = id,
-        date = date.toString(),
-        destination = destination,
-        purpose = purpose,
-        tripType = type.name,
-        distanceKm = distanceKm,
-        odometerStart = odometerStart,
-        odometerEnd = odometerEnd,
-        confirmation = "Logged ${com.rangam.fahrtenbuch.data.Logbook.formatKm(distanceKm)} km to $destination " +
-            "(${type.name.lowercase()}) on $date.",
+        id = entryId,
+        date = content.date.toString(),
+        startAddress = content.startAddress.orEmpty(),
+        destination = content.destination,
+        purpose = content.purpose,
+        businessPartner = content.businessPartner,
+        tripType = content.type?.name.orEmpty(),
+        distanceKm = content.distanceKm,
+        odometerStart = content.odometerStart,
+        odometerEnd = content.odometerEnd,
+        status = status.name,
+        confirmation = confirmation,
+    )
+
+internal fun Trip.toPendingTrip(): PendingTrip =
+    PendingTrip(
+        id = entryId,
+        date = content.date.toString(),
+        startTime = content.startTime.orEmpty(),
+        endTime = content.endTime.orEmpty(),
+        startAddress = content.startAddress.orEmpty(),
+        destination = content.destination,
+        distanceKm = content.distanceKm,
+        question =
+            "On ${content.date} at ${content.startTime.orEmpty()} you drove ${Reports.formatKm(content.distanceKm)} km " +
+                "to ${content.destination}. Was it business, private or your commute, and what was it for?",
     )
 
 internal fun MonthTotals.toMonthSummary(): MonthSummary =
     MonthSummary(
         month = month.toString(),
         tripCount = tripCount,
+        pendingCount = pendingCount,
         totalKm = totalKm,
         businessKm = businessKm,
         privateKm = privateKm,
         commuteKm = commuteKm,
         businessSharePercent = businessSharePercent,
     )
+
+internal fun IntegrityReport.toResult(): IntegrityResult = IntegrityResult(isIntact, revisionsChecked, message)

@@ -4,56 +4,62 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import com.rangam.fahrtenbuch.FahrtenbuchApp
-import com.rangam.fahrtenbuch.data.TripRepository
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.rangam.fahrtenbuch.ui.theme.FahrtenbuchTheme
+import dagger.hilt.android.AndroidEntryPoint
 
+@AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+    private val viewModel: LogbookViewModel by viewModels()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val repository = (application as FahrtenbuchApp).tripRepository
-        setContent {
-            FahrtenbuchTheme { FahrtenbuchRoot(repository) }
-        }
+        setContent { FahrtenbuchTheme { Root(viewModel) } }
     }
 }
 
-private enum class Tab(val label: String) { TRIPS("Trips"), MONTH("Month"), AGENT("AppFunctions") }
+private enum class Tab(val label: String) { TRIPS("Trips"), MONTH("Month"), SETTINGS("Settings") }
 
 @Composable
-private fun FahrtenbuchRoot(repository: TripRepository) {
+private fun Root(vm: LogbookViewModel) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    val trips by repository.trips.collectAsState()
-    val agentTripId by repository.lastAgentTripId.collectAsState()
-    val scope = rememberCoroutineScope()
+    val agentTripId by vm.agentTripId.collectAsStateWithLifecycle()
+    val message by vm.message.collectAsStateWithLifecycle()
+    val snackbar = remember { SnackbarHostState() }
 
-    LaunchedEffect(Unit) { repository.ensureLoaded() }
-
-    // A trip logged by an agent always brings the user back to the list, where it's highlighted.
+    // A trip changed by an agent brings the user back to the list, where it's highlighted.
     LaunchedEffect(agentTripId) { if (agentTripId != null) tab = Tab.TRIPS.ordinal }
+    LaunchedEffect(message) {
+        message?.let {
+            snackbar.showSnackbar(it)
+            vm.clearMessage()
+        }
+    }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
             NavigationBar {
                 Tab.entries.forEach { t ->
@@ -65,7 +71,7 @@ private fun FahrtenbuchRoot(repository: TripRepository) {
                                 when (t) {
                                     Tab.TRIPS -> Icons.Filled.List
                                     Tab.MONTH -> Icons.Filled.DateRange
-                                    Tab.AGENT -> Icons.Filled.Info
+                                    Tab.SETTINGS -> Icons.Filled.Settings
                                 },
                                 contentDescription = null,
                             )
@@ -78,16 +84,9 @@ private fun FahrtenbuchRoot(repository: TripRepository) {
     ) { padding ->
         val modifier = Modifier.padding(padding)
         when (Tab.entries[tab]) {
-            Tab.TRIPS ->
-                TripsScreen(
-                    trips = trips,
-                    highlightedTripId = agentTripId,
-                    onDismissHighlight = repository::clearAgentHighlight,
-                    onAddTrip = { input -> scope.launchAdd(repository, input) },
-                    modifier = modifier,
-                )
-            Tab.MONTH -> MonthScreen(trips = trips, modifier = modifier)
-            Tab.AGENT -> AgentScreen(onResetDemo = { scope.launchReset(repository) }, modifier = modifier)
+            Tab.TRIPS -> TripsScreen(vm, modifier)
+            Tab.MONTH -> MonthScreen(vm, modifier)
+            Tab.SETTINGS -> SettingsScreen(vm, modifier)
         }
     }
 }

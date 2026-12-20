@@ -25,6 +25,7 @@ deletions are visible, as the tax office requires.
 | Capture | Typed or spoken | **Automatic trip detection**: vehicle transitions + GPS distance + optional car Bluetooth filter |
 | Odometer | Calculated | **Read from the car** through Android Auto when connected, otherwise calculated |
 | Agent functions | 3 | 6: `logTrip`, `listPendingTrips`, `classifyTrip`, `getMonthSummary`, `exportLogbook`, `verifyLogbook` |
+| Export | Month CSV | Month or year, **PDF** for the tax office or **CSV** for payroll, with totals and checksum |
 | Quality | — | `:core` module with JVM unit tests, Room instrumented tests, Hilt, GitHub Actions CI, release signing, R8, privacy policy |
 
 ## How it works
@@ -122,7 +123,7 @@ adb shell "cmd app_function execute-app-function --package com.rangam.fahrtenbuc
 
 # Integrity check and export
 adb shell "cmd app_function execute-app-function --package com.rangam.fahrtenbuch --function '$F#verifyLogbook' --parameters '{}'"
-adb shell "cmd app_function execute-app-function --package com.rangam.fahrtenbuch --function '$F#exportLogbook' --parameters '{\"month\": \"2026-12\"}'"
+adb shell "cmd app_function execute-app-function --package com.rangam.fahrtenbuch --function '$F#exportLogbook' --parameters '{\"period\": \"2026\", \"format\": \"PDF\"}'"
 ```
 
 Watch every call: `adb logcat -s FahrtenbuchAF FahrtenbuchLog TripDetection TripRecorder`
@@ -142,19 +143,20 @@ time", and drive.
 
 ## Export the logbook
 
-- **In the app:** **Month → Export CSV for the tax office** opens the share sheet (email, Drive,
-  …). The file is `fahrtenbuch-YYYY-MM.csv`: German column names, `;` separators, one row per
-  trip with odometer readings, purpose, business partner, type, status and number of
-  revisions, and an integrity line with the logbook checksum at the end.
-- **By an agent:** `exportLogbook` writes the same file to the app's private storage and
-  returns its name and the integrity result. In a debug build, copy it off the device with:
+- **In the app:** **Month → Export**, choose **This month** or the **whole year**, then
+  **PDF for the tax office** or **CSV**. The share sheet opens (email, Drive, …).
+- **By an agent:** *"Export my logbook for 2026 as PDF."* `exportLogbook(period, format)` saves
+  the file to **Download/Fahrtenbuch** on the phone and tells the user where it is, with the
+  totals and the integrity result.
 
-  ```bash
-  adb shell run-as com.rangam.fahrtenbuch cat files/exports/fahrtenbuch-2026-12.csv > fahrtenbuch-2026-12.csv
-  ```
+Both formats list every trip in the period: date, times, odometer at start and end (and
+whether it came from the car), km, start, destination, purpose, business partner, type, status
+and number of revisions. They end with the totals per type and the logbook checksum. The CSV
+uses German column names and `;` separators, so it opens directly in a German Excel.
 
-The CSV is a copy for payroll, the tax advisor or the tax office; it can be edited once it
-leaves the app. The tamper-proof record is the hash-chained database inside the app.
+The exported file is a copy and can be edited once it leaves the app. The tamper-proof record
+is the hash-chained database inside the app; compare a file's checksum with
+**Settings → Check integrity** to show it matches.
 
 ## Test Android Auto
 
@@ -169,16 +171,19 @@ Auto part as a separate build.
 
 ## Known limits
 
-- **Not yet compiled as a whole.** The `:core` module was compiled and its tests run; the app
-  module was written against the documented APIs (AppFunctions 1.0.0-rc01, Room 2.8, Car App
-  1.7, Hilt as in Google's sample) but not built. Expect small fixes on the first build; lint
-  doesn't fail the build until a baseline exists.
+- **Built in CI, not yet on real hardware.** GitHub Actions builds the app, runs lint, the
+  `:core` unit tests and the Room tests on an API 36 emulator for every push. It hasn't run on
+  a real phone, in a real car, or through the Desktop Head Unit yet.
+- **Gemini.** As of May 2026, Gemini calls AppFunctions only in a private preview with trusted
+  testers. Until then, test with adb or Google's AppFunctions test agent, and apply to the
+  early access program to ship it
+  ([Android Developers Blog](https://android-developers.googleblog.com/2026/05/android-ai-intelligence-system.html)).
 - **Tax compliance.** The design follows the published requirements (prompt entries, no silent
   changes, business partner, odometer readings), but no logbook app is officially certified in
   Germany. Have a tax advisor review it before relying on it.
-- **Gemini** only calls apps in Google's AppFunctions programs; until then, test with adb.
-- **v1 data** (the demo JSON file) is not migrated.
-- **Export:** one month at a time, CSV only. A year export and a signed PDF are still to do,
-  and the agent's export isn't shared outside the app yet.
+- **The PDF isn't digitally signed.** It carries the checksum, which proves a match only
+  against the app's own database.
+- **v1 data isn't imported, on purpose.** v1 was a demo that filled its file with sample trips;
+  v2 starts with an empty logbook so no sample data ends up in a tax record.
 
 See [PRIVACY.md](PRIVACY.md) for what the app stores and shares.

@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Fahrtenbuch Voice</string>
+    <string name="app_function_display_description">Log trips and export your vehicle logbook</string>
+</resources>
